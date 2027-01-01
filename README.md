@@ -36,7 +36,7 @@ The transmitter is looped back to the receiver. Mailboxes connect the testbench 
 | Injected framing errors detected | 1 / 1 |
 | Functional coverage | 100% |
 
-### Waveform: async frame, data 0xA5
+### Waveform
 ![Waveform](results/waveform.png)
 
 ## Future work
