@@ -1,0 +1,280 @@
+module usart_dut #(
+    parameter integer CLKS_PER_BIT = 8
+)(
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic       mode_sync,
+    input  logic       tx_start,
+    input  logic [7:0] tx_data,
+    input  logic       serial_in,
+
+    output logic       tx,
+    output logic       sclk,
+    output logic       tx_busy,
+    output logic [7:0] rx_data,
+    output logic       rx_valid,
+    output logic       framing_error
+);
+
+    localparam integer HALF_BIT = CLKS_PER_BIT / 2;
+
+    localparam TX_IDLE  = 2'd0;
+    localparam TX_START = 2'd1;
+    localparam TX_DATA  = 2'd2;
+    localparam TX_STOP  = 2'd3;
+
+    logic [1:0] tx_state;
+    logic [7:0] tx_shift;
+    integer tx_count;
+    integer tx_bit;
+
+    // TRANSMITTER
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            tx_state <= TX_IDLE;
+            tx_shift <= 0;
+            tx_count <= 0;
+            tx_bit   <= 0;
+            tx       <= 1'b1;
+            sclk     <= 1'b0;
+            tx_busy  <= 1'b0;
+        end
+
+        else if (!mode_sync) begin
+            sclk <= 1'b0;
+
+            case (tx_state)
+
+                TX_IDLE: begin
+                    tx <= 1'b1;
+                    tx_busy <= 1'b0;
+                    tx_count <= 0;
+
+                    if (tx_start) begin
+                        tx_shift <= tx_data;
+                        tx_busy <= 1'b1;
+                        tx <= 1'b0;
+                        tx_state <= TX_START;
+                    end
+                end
+
+                TX_START: begin
+                    if (tx_count == CLKS_PER_BIT-1) begin
+                        tx_count <= 0;
+                        tx_bit <= 0;
+                        tx <= tx_shift[0];
+                        tx_state <= TX_DATA;
+                    end
+                    else
+                        tx_count <= tx_count + 1;
+                end
+
+                TX_DATA: begin
+                    if (tx_count == CLKS_PER_BIT-1) begin
+                        tx_count <= 0;
+
+                        if (tx_bit == 7) begin
+                            tx <= 1'b1;
+                            tx_state <= TX_STOP;
+                        end
+                        else begin
+                            tx_bit <= tx_bit + 1;
+                            tx_shift <= tx_shift >> 1;
+                            tx <= tx_shift[1];
+                        end
+                    end
+                    else
+                        tx_count <= tx_count + 1;
+                end
+
+                TX_STOP: begin
+                    tx <= 1'b1;
+
+                    if (tx_count == CLKS_PER_BIT-1) begin
+                        tx_count <= 0;
+                        tx_busy <= 1'b0;
+                        tx_state <= TX_IDLE;
+                    end
+                    else
+                        tx_count <= tx_count + 1;
+                end
+
+                default: tx_state <= TX_IDLE;
+
+            endcase
+        end
+
+        else begin
+
+            case (tx_state)
+
+                TX_IDLE: begin
+                    tx <= 1'b1;
+                    sclk <= 1'b0;
+                    tx_busy <= 1'b0;
+                    tx_count <= 0;
+
+                    if (tx_start) begin
+                        tx_shift <= tx_data;
+                        tx_bit <= 0;
+                        tx <= tx_data[0];
+                        tx_busy <= 1'b1;
+                        tx_state <= TX_DATA;
+                    end
+                end
+
+                TX_DATA: begin
+                    if (tx_count == HALF_BIT-1) begin
+                        tx_count <= 0;
+                        sclk <= ~sclk;
+
+                        if (sclk == 1'b1) begin
+                            if (tx_bit == 7) begin
+                                tx <= 1'b1;
+                                tx_busy <= 1'b0;
+                                tx_state <= TX_IDLE;
+                                sclk <= 1'b0;
+                            end
+                            else begin
+                                tx_bit <= tx_bit + 1;
+                                tx <= tx_shift[tx_bit+1];
+                            end
+                        end
+                    end
+                    else
+                        tx_count <= tx_count + 1;
+                end
+
+                default: tx_state <= TX_IDLE;
+
+            endcase
+        end
+    end
+
+
+    // RECEIVER
+
+    localparam RX_IDLE  = 2'd0;
+    localparam RX_START = 2'd1;
+    localparam RX_DATA  = 2'd2;
+    localparam RX_STOP  = 2'd3;
+
+    logic [1:0] rx_state;
+    logic [7:0] rx_shift;
+
+    integer rx_count;
+    integer rx_bit;
+
+    logic sclk_d;
+    logic mode_sync_d;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+            rx_state <= RX_IDLE;
+            rx_shift <= 0;
+            rx_data <= 0;
+            rx_valid <= 0;
+            framing_error <= 0;
+            rx_count <= 0;
+            rx_bit <= 0;
+            sclk_d <= 0;
+            mode_sync_d <= 0;
+        end
+
+        else begin
+
+            rx_valid <= 0;
+            framing_error <= 0;
+
+            sclk_d <= sclk;
+
+            if (mode_sync != mode_sync_d) begin
+                mode_sync_d <= mode_sync;
+                rx_bit <= 0;
+                rx_count <= 0;
+                rx_state <= RX_IDLE;
+            end
+
+            else if (mode_sync) begin
+
+                if (sclk && !sclk_d) begin
+
+                    rx_shift[rx_bit] <= serial_in;
+
+                    if (rx_bit == 7) begin
+                        rx_data <= {serial_in, rx_shift[6:0]};
+                        rx_valid <= 1'b1;
+                        rx_bit <= 0;
+                    end
+                    else
+                        rx_bit <= rx_bit + 1;
+                end
+            end
+
+            else begin
+
+                case (rx_state)
+
+                    RX_IDLE: begin
+                        rx_count <= 0;
+                        rx_bit <= 0;
+
+                        if (serial_in == 1'b0)
+                            rx_state <= RX_START;
+                    end
+
+                    RX_START: begin
+
+                        if (rx_count == HALF_BIT-1) begin
+                            rx_count <= 0;
+
+                            if (serial_in == 1'b0)
+                                rx_state <= RX_DATA;
+                            else
+                                rx_state <= RX_IDLE;
+                        end
+                        else
+                            rx_count <= rx_count + 1;
+                    end
+
+                    RX_DATA: begin
+
+                        if (rx_count == CLKS_PER_BIT-1) begin
+                            rx_count <= 0;
+
+                            rx_shift[rx_bit] <= serial_in;
+
+                            if (rx_bit == 7)
+                                rx_state <= RX_STOP;
+                            else
+                                rx_bit <= rx_bit + 1;
+                        end
+                        else
+                            rx_count <= rx_count + 1;
+                    end
+
+                    RX_STOP: begin
+
+                        if (rx_count == CLKS_PER_BIT-1) begin
+                            rx_count <= 0;
+
+                            rx_data <= rx_shift;
+                            rx_valid <= 1'b1;
+                            framing_error <= (serial_in != 1'b1);
+
+                            rx_state <= RX_IDLE;
+                        end
+                        else
+                            rx_count <= rx_count + 1;
+                    end
+
+                    default: rx_state <= RX_IDLE;
+
+                endcase
+            end
+        end
+    end
+
+endmodule
