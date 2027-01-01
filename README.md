@@ -38,8 +38,3 @@ The transmitter is looped back to the receiver. Mailboxes connect the testbench 
 
 ### Waveform
 ![Waveform](results/waveform.png)
-
-## Future work
-- Two-stage synchronizer on the serial input
-- External clock input for sync mode
-- Parity and configurable data width
